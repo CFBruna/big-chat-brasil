@@ -1,4 +1,5 @@
 import { Client } from "../types";
+import FinancePanel from "./FinancePanel";
 
 interface ChatDashboardProps {
   client: Client;
@@ -15,7 +16,10 @@ export default function ChatDashboard({ client, onLogout }: ChatDashboardProps) 
         </div>
         <button className="rounded-xl border px-4 py-2" onClick={onLogout}>Sair</button>
       </header>
-      <div className="mt-6 rounded-3xl bg-white p-8 text-slate-600 shadow-sm">Nenhuma conversa carregada ainda.</div>
+      <div className="mt-6 grid gap-6 lg:grid-cols-[1fr_320px]">
+        <div className="rounded-3xl bg-white p-8 text-slate-600 shadow-sm">Nenhuma conversa carregada ainda.</div>
+        <FinancePanel client={client} />
+      </div>
     </section>
   );
 }
