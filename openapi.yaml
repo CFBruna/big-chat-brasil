@@ -1,0 +1,808 @@
+openapi: 3.0.3
+info:
+  title: Big Chat Brasil API
+  version: 2.0.0
+  description: API REST do Big Chat Brasil, com JWT, conversas, mensagens, fila BullMQ/Redis, PostgreSQL transacional e regras financeiras.
+servers:
+  - url: http://localhost:3000/api
+security:
+  - bearerAuth: []
+paths:
+  /auth:
+    post:
+      security: []
+      summary: Autentica cliente cadastrado por CPF/CNPJ e retorna JWT.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AuthRequest'
+            examples:
+              cnpj:
+                value:
+                  documentId: 12.345.678/0001-99
+                  documentType: CNPJ
+      responses:
+        '200':
+          description: Cliente autenticado.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          description: Cliente inativo.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Documento nao cadastrado. O login nao cria clientes automaticamente.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /me:
+    get:
+      summary: Retorna o cliente autenticado pelo JWT.
+      responses:
+        '200':
+          description: Cliente autenticado.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Client'
+        '401':
+          description: JWT ausente, invalido ou expirado.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /demo/clients:
+    get:
+      security: []
+      summary: Lista contas de demonstração para o Quick Switch.
+      responses:
+        '200':
+          description: Lista de clientes de demonstração.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Client'
+  /health:
+    get:
+      security: []
+      summary: Healthcheck HTTP simples.
+      responses:
+        '200':
+          description: Processo HTTP ativo.
+  /ready:
+    get:
+      security: []
+      summary: Readiness check de banco e fila.
+      responses:
+        '200':
+          description: Dependencias prontas.
+        '503':
+          description: Dependencia indisponivel.
+  /metrics:
+    get:
+      security: []
+      summary: Metricas em formato Prometheus.
+      responses:
+        '200':
+          description: Metricas text/plain.
+  /clients:
+    get:
+      summary: Lista clientes cadastrados. Requer token administrativo.
+      responses:
+        '200':
+          description: Clientes cadastrados.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Client'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    post:
+      summary: Cria cliente explicitamente. Requer token administrativo.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateClientRequest'
+      responses:
+        '201':
+          description: Cliente criado.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Client'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          description: Documento já cadastrado.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /clients/{id}:
+    get:
+      summary: Obtém dados da própria empresa autenticada ou de qualquer cliente com token admin.
+      parameters:
+        - $ref: '#/components/parameters/ClientId'
+      responses:
+        '200':
+          description: Cliente encontrado.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Client'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    put:
+      summary: Atualiza dados básicos da própria empresa ou dados administrativos com token admin.
+      parameters:
+        - $ref: '#/components/parameters/ClientId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateClientRequest'
+      responses:
+        '200':
+          description: Cliente atualizado.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Client'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /clients/{id}/balance:
+    get:
+      summary: Consulta saldo pré-pago ou limite disponível pós-pago.
+      parameters:
+        - $ref: '#/components/parameters/ClientId'
+      responses:
+        '200':
+          description: Situação financeira atual.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BalanceResponse'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /clients/{id}/recharge:
+    post:
+      summary: Recarrega saldo pré-pago ou aumenta limite pós-pago da própria empresa.
+      parameters:
+        - $ref: '#/components/parameters/ClientId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [amount]
+              properties:
+                amount:
+                  type: number
+                  minimum: 0.01
+      responses:
+        '200':
+          description: Cliente atualizado.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Client'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /clients/{id}/plan:
+    post:
+      summary: Migra a própria empresa entre plano pré-pago e pós-pago.
+      parameters:
+        - $ref: '#/components/parameters/ClientId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ChangePlanRequest'
+      responses:
+        '200':
+          description: Plano migrado.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Client'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /clients/{id}/transactions:
+    get:
+      summary: Lista ledger financeiro da própria empresa.
+      parameters:
+        - $ref: '#/components/parameters/ClientId'
+      responses:
+        '200':
+          description: Transações financeiras.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/FinancialTransaction'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /conversations:
+    get:
+      summary: Lista conversas do cliente autenticado.
+      responses:
+        '200':
+          description: Conversas filtradas por empresa autenticada.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Conversation'
+    post:
+      summary: Cria conversa para o cliente autenticado.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateConversationRequest'
+      responses:
+        '201':
+          description: Conversa criada.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Conversation'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+  /conversations/{id}/messages:
+    get:
+      summary: Lista mensagens de uma conversa do cliente autenticado.
+      parameters:
+        - $ref: '#/components/parameters/ConversationId'
+      responses:
+        '200':
+          description: Histórico de mensagens.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Message'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /messages:
+    get:
+      summary: Lista mensagens do cliente autenticado com filtros opcionais.
+      parameters:
+        - in: query
+          name: priority
+          schema:
+            $ref: '#/components/schemas/MessagePriority'
+        - in: query
+          name: status
+          schema:
+            $ref: '#/components/schemas/MessageStatus'
+      responses:
+        '200':
+          description: Lista de mensagens.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Message'
+    post:
+      summary: Enfileira nova mensagem com validação financeira.
+      parameters:
+        - in: header
+          name: Idempotency-Key
+          required: false
+          schema:
+            type: string
+            maxLength: 160
+          description: Reutilize a mesma chave em retries seguros da mesma requisicao.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SendMessageRequest'
+      responses:
+        '201':
+          description: Mensagem enfileirada.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SendMessageResponse'
+        '200':
+          description: Replay idempotente de mensagem ja processada.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SendMessageResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '402':
+          description: Saldo ou limite insuficiente.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          description: Idempotency-Key reutilizada com payload diferente.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /messages/{id}:
+    get:
+      summary: Obtém uma mensagem do cliente autenticado.
+      parameters:
+        - $ref: '#/components/parameters/MessageId'
+      responses:
+        '200':
+          description: Mensagem encontrada.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Message'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /messages/{id}/status:
+    get:
+      summary: Obtém status de uma mensagem.
+      parameters:
+        - $ref: '#/components/parameters/MessageId'
+      responses:
+        '200':
+          description: Status atual da mensagem.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, status, priority, cost]
+                properties:
+                  id:
+                    type: string
+                  status:
+                    $ref: '#/components/schemas/MessageStatus'
+                  priority:
+                    $ref: '#/components/schemas/MessagePriority'
+                  cost:
+                    type: number
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /queue/status:
+    get:
+      summary: Retorna métricas da fila.
+      responses:
+        '200':
+          description: Métricas de fila.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/QueueStatus'
+  /events:
+    get:
+      summary: Stream SSE de eventos do cliente autenticado.
+      parameters:
+        - in: query
+          name: token
+          schema:
+            type: string
+          description: Alternativa ao header Authorization para conexões EventSource.
+      responses:
+        '200':
+          description: Stream de eventos `text/event-stream`.
+  /ai/suggest:
+    post:
+      summary: Gera sugestão de resposta com Gemini ou fallback local.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [conversationId]
+              properties:
+                conversationId:
+                  type: string
+      responses:
+        '200':
+          description: Sugestão gerada.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [text]
+                properties:
+                  text:
+                    type: string
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: Para clientes, use o JWT retornado por `/auth`. Para administracao, use `ADMIN_TOKEN`.
+  parameters:
+    ClientId:
+      in: path
+      name: id
+      required: true
+      schema:
+        type: string
+    ConversationId:
+      in: path
+      name: id
+      required: true
+      schema:
+        type: string
+    MessageId:
+      in: path
+      name: id
+      required: true
+      schema:
+        type: string
+  responses:
+    BadRequest:
+      description: Requisição inválida.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    Forbidden:
+      description: Acesso negado.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    NotFound:
+      description: Recurso não encontrado.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+  schemas:
+    DocumentType:
+      type: string
+      enum: [CPF, CNPJ]
+    PlanType:
+      type: string
+      enum: [prepaid, postpaid]
+    MessagePriority:
+      type: string
+      enum: [normal, urgent]
+    MessageType:
+      type: string
+      enum: [sms, whatsapp]
+    MessageStatus:
+      type: string
+      enum: [queued, processing, sent, delivered, read, failed]
+    Client:
+      type: object
+      required: [id, name, documentId, documentType, planType, active]
+      properties:
+        id:
+          type: string
+          example: empresa-alfa
+        name:
+          type: string
+          example: Clínica Horizonte S/A
+        documentId:
+          type: string
+          example: '12345678000199'
+        documentType:
+          $ref: '#/components/schemas/DocumentType'
+        planType:
+          $ref: '#/components/schemas/PlanType'
+        balance:
+          type: number
+          nullable: true
+          example: 154.5
+        limit:
+          type: number
+          nullable: true
+          example: 200
+        consumed:
+          type: number
+          nullable: true
+          example: 42.5
+        billingPeriod:
+          type: string
+          nullable: true
+          example: '2026-06'
+        active:
+          type: boolean
+    AuthRequest:
+      type: object
+      required: [documentId, documentType]
+      properties:
+        documentId:
+          type: string
+        documentType:
+          $ref: '#/components/schemas/DocumentType'
+    AuthResponse:
+      type: object
+      required: [token, client]
+      properties:
+        token:
+          type: string
+          description: JWT assinado com subject igual ao id do cliente.
+          example: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...
+        client:
+          $ref: '#/components/schemas/Client'
+    CreateClientRequest:
+      type: object
+      required: [name, documentId, documentType, planType]
+      properties:
+        name:
+          type: string
+          minLength: 2
+        documentId:
+          type: string
+        documentType:
+          $ref: '#/components/schemas/DocumentType'
+        planType:
+          $ref: '#/components/schemas/PlanType'
+        balance:
+          type: number
+          minimum: 0
+          description: Saldo inicial para plano pré-pago.
+        limit:
+          type: number
+          minimum: 0.01
+          description: Limite mensal para plano pós-pago.
+        active:
+          type: boolean
+          default: true
+    UpdateClientRequest:
+      type: object
+      description: Cliente autenticado pode atualizar apenas name. Token admin pode atualizar campos administrativos e financeiros.
+      properties:
+        name:
+          type: string
+          minLength: 2
+        documentId:
+          type: string
+        documentType:
+          $ref: '#/components/schemas/DocumentType'
+        planType:
+          $ref: '#/components/schemas/PlanType'
+        balance:
+          type: number
+          minimum: 0
+        limit:
+          type: number
+          minimum: 0
+        consumed:
+          type: number
+          minimum: 0
+        active:
+          type: boolean
+    Conversation:
+      type: object
+      required: [id, clientId, recipientId, recipientName, recipientPhone, lastMessageContent, lastMessageTime, unreadCount]
+      properties:
+        id:
+          type: string
+        clientId:
+          type: string
+        recipientId:
+          type: string
+        recipientName:
+          type: string
+        recipientPhone:
+          type: string
+        lastMessageContent:
+          type: string
+        lastMessageTime:
+          type: string
+          format: date-time
+        unreadCount:
+          type: integer
+    CreateConversationRequest:
+      type: object
+      required: [recipientName, recipientPhone]
+      properties:
+        recipientName:
+          type: string
+        recipientPhone:
+          type: string
+    Message:
+      type: object
+      required: [id, conversationId, content, sentBy, timestamp, priority, messageType, status, cost]
+      properties:
+        id:
+          type: string
+        conversationId:
+          type: string
+        content:
+          type: string
+        sentBy:
+          type: object
+          required: [id, type]
+          properties:
+            id:
+              type: string
+            type:
+              type: string
+              enum: [client, user]
+        timestamp:
+          type: string
+          format: date-time
+        priority:
+          $ref: '#/components/schemas/MessagePriority'
+        messageType:
+          $ref: '#/components/schemas/MessageType'
+        status:
+          $ref: '#/components/schemas/MessageStatus'
+        cost:
+          type: number
+    SendMessageRequest:
+      type: object
+      required: [conversationId, content, messageType]
+      properties:
+        conversationId:
+          type: string
+        content:
+          type: string
+          maxLength: 1000
+        priority:
+          $ref: '#/components/schemas/MessagePriority'
+        messageType:
+          $ref: '#/components/schemas/MessageType'
+    SendMessageResponse:
+      type: object
+      required: [id, status, timestamp, messageType, estimatedDelivery, cost]
+      properties:
+        id:
+          type: string
+        status:
+          type: string
+          enum: [queued]
+        timestamp:
+          type: string
+          format: date-time
+        messageType:
+          $ref: '#/components/schemas/MessageType'
+        estimatedDelivery:
+          type: string
+          format: date-time
+        cost:
+          type: number
+        currentBalance:
+          type: number
+          description: Saldo pré-pago restante ou consumo pós-pago atualizado.
+    FinancialTransaction:
+      type: object
+      required: [id, clientId, type, amount, description, timestamp, newBalanceOrUsage]
+      properties:
+        id:
+          type: string
+        clientId:
+          type: string
+        type:
+          type: string
+          enum: [credit, debit, refund, plan_change, cycle_reset]
+        amount:
+          type: number
+        description:
+          type: string
+        timestamp:
+          type: string
+          format: date-time
+        newBalanceOrUsage:
+          type: number
+    BalanceResponse:
+      type: object
+      required: [clientId, planType, remaining]
+      properties:
+        clientId:
+          type: string
+        planType:
+          $ref: '#/components/schemas/PlanType'
+        balance:
+          type: number
+          nullable: true
+        limit:
+          type: number
+          nullable: true
+        consumed:
+          type: number
+          nullable: true
+        billingPeriod:
+          type: string
+          nullable: true
+        remaining:
+          type: number
+    ChangePlanRequest:
+      type: object
+      required: [planType]
+      properties:
+        planType:
+          $ref: '#/components/schemas/PlanType'
+        amountArg:
+          type: number
+          minimum: 0.01
+          description: Crédito inicial ou novo limite conforme o plano destino.
+    QueueStatus:
+      type: object
+      required: [queued, processing, urgentQueued, normalQueued, processed, failed]
+      properties:
+        queued:
+          type: integer
+        processing:
+          type: integer
+        urgentQueued:
+          type: integer
+        normalQueued:
+          type: integer
+        processed:
+          type: integer
+        failed:
+          type: integer
+        lastProcessedAt:
+          type: string
+          format: date-time
+          nullable: true
+        waiting:
+          type: integer
+          description: Jobs BullMQ aguardando processamento.
+        active:
+          type: integer
+          description: Jobs BullMQ ativos.
+        completed:
+          type: integer
+          description: Jobs BullMQ concluidos.
+        delayed:
+          type: integer
+          description: Jobs BullMQ atrasados ou em backoff.
+        retried:
+          type: integer
+          description: Jobs em retry/backoff.
+    ErrorResponse:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: string
+        details:
+          type: string
