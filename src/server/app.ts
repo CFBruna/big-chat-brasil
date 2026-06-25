@@ -1,5 +1,7 @@
 import express from "express";
 import { randomUUID } from "crypto";
+import path from "path";
+import * as swaggerUi from "swagger-ui-express";
 import { Client, MessagePriority, MessageType } from "../types";
 import { AiSuggestionService } from "./ai";
 import { AuthenticatedRequest, canAccessClient, createAuthMiddleware, signClientToken } from "./auth";
@@ -137,6 +139,21 @@ export const createApp = ({ repo, queue, events, config, ai, observability }: Cr
   const app = express();
   app.use(createRequestLogger(observability));
   app.use(express.json());
+
+  const openApiPath = path.join(process.cwd(), "openapi.yaml");
+  app.get("/openapi.yaml", (_req, res) => {
+    res.type("application/yaml").sendFile(openApiPath);
+  });
+  app.use(
+    "/api/docs",
+    swaggerUi.serve,
+    swaggerUi.setup(undefined, {
+      customSiteTitle: "Big Chat Brasil API",
+      swaggerOptions: {
+        url: "/openapi.yaml",
+      },
+    }),
+  );
 
   const { authenticateClient, requireAdmin } = createAuthMiddleware(repo, config);
   const isAdminRequest = (req: express.Request) => {

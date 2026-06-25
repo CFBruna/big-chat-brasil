@@ -125,13 +125,14 @@ URLs úteis no ambiente local:
 
 ```txt
 Frontend/API:        http://localhost:3000
+Swagger UI:          http://localhost:3000/api/docs
+Contrato OpenAPI:    http://localhost:3000/openapi.yaml
 Health check:        http://localhost:3000/api/health
 Readiness check:     http://localhost:3000/api/ready
 Métricas Prometheus: http://localhost:3000/api/metrics
-Contrato OpenAPI:    arquivo openapi.yaml na raiz do projeto
 ```
 
-O projeto mantém o contrato OpenAPI em `openapi.yaml`. Não há Swagger UI embarcado na aplicação; para visualizar a documentação interativa, importe esse arquivo no Swagger Editor, Postman ou Insomnia.
+O Swagger UI usa o contrato mantido em `openapi.yaml`, servido pela aplicação em `/openapi.yaml`.
 
 Se a porta `3000` já estiver em uso:
 
@@ -143,6 +144,8 @@ Nesse caso, use a mesma porta escolhida para acessar as rotas:
 
 ```txt
 Frontend/API:        http://localhost:3001
+Swagger UI:          http://localhost:3001/api/docs
+Contrato OpenAPI:    http://localhost:3001/openapi.yaml
 Health check:        http://localhost:3001/api/health
 Readiness check:     http://localhost:3001/api/ready
 Métricas Prometheus: http://localhost:3001/api/metrics

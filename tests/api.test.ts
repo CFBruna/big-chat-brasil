@@ -358,6 +358,18 @@ describe("Big Chat Brasil API", () => {
     expect(metrics.text).toContain("bcb_queue_queued_messages");
   });
 
+  it("exposes OpenAPI contract and Swagger UI", async () => {
+    const contract = await request(app).get("/openapi.yaml").expect(200);
+    expect(contract.text).toContain("title: Big Chat Brasil API");
+
+    const docs = await request(app).get("/api/docs/").expect(200);
+    expect(docs.text).toContain("Big Chat Brasil API");
+    expect(docs.text).toContain("swagger-ui-bundle.js");
+
+    const docsConfig = await request(app).get("/api/docs/swagger-ui-init.js").expect(200);
+    expect(docsConfig.text).toContain("/openapi.yaml");
+  });
+
   it("exposes queue status and processes urgent before normal", async () => {
     db.getMessages().push(
       {
