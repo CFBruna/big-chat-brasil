@@ -1,5 +1,7 @@
-import { Client as PGClient } from "pg";
+import { PoolClient } from "pg";
 import { DEFAULT_CLIENTS, DEFAULT_CONVERSATIONS, DEFAULT_MESSAGES, DEFAULT_TRANSACTIONS } from "../data/defaults";
+
+type MigrationClient = Pick<PoolClient, "query">;
 
 const migrations = [
   {
@@ -150,7 +152,7 @@ const migrations = [
   },
 ];
 
-export const runMigrations = async (client: PGClient) => {
+export const runMigrations = async (client: MigrationClient) => {
   await client.query(`
     CREATE TABLE IF NOT EXISTS bcb_schema_migrations (
       id VARCHAR(100) PRIMARY KEY,
@@ -174,7 +176,7 @@ export const runMigrations = async (client: PGClient) => {
   }
 };
 
-export const seedDefaultsIfEmpty = async (client: PGClient) => {
+export const seedDefaultsIfEmpty = async (client: MigrationClient) => {
   const result = await client.query("SELECT COUNT(*) FROM bcb_clients");
   if (Number(result.rows[0]?.count ?? 0) > 0) return;
 
