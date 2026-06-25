@@ -121,10 +121,31 @@ Acesse:
 http://localhost:3000
 ```
 
+URLs úteis no ambiente local:
+
+```txt
+Frontend/API:        http://localhost:3000
+Health check:        http://localhost:3000/api/health
+Readiness check:     http://localhost:3000/api/ready
+Métricas Prometheus: http://localhost:3000/api/metrics
+Contrato OpenAPI:    arquivo openapi.yaml na raiz do projeto
+```
+
+O projeto mantém o contrato OpenAPI em `openapi.yaml`. Não há Swagger UI embarcado na aplicação; para visualizar a documentação interativa, importe esse arquivo no Swagger Editor, Postman ou Insomnia.
+
 Se a porta `3000` já estiver em uso:
 
 ```bash
 HOST_PORT=3001 docker compose up --build
+```
+
+Nesse caso, use a mesma porta escolhida para acessar as rotas:
+
+```txt
+Frontend/API:        http://localhost:3001
+Health check:        http://localhost:3001/api/health
+Readiness check:     http://localhost:3001/api/ready
+Métricas Prometheus: http://localhost:3001/api/metrics
 ```
 
 O Compose sobe:
