@@ -1,5 +1,5 @@
 import { Client as PGClient, QueryResultRow } from "pg";
-import { createHash } from "crypto";
+import { createHash, randomUUID } from "crypto";
 import { applyMessageCharge } from "../../domain/billing";
 import { getBillingPeriod } from "../../domain/billingCycle";
 import { Client, Conversation, FinancialTransaction, Message, MessagePriority, MessageStatus } from "../../types";
@@ -7,7 +7,7 @@ import { seedDefaultsIfEmpty, runMigrations } from "../db/migrations";
 import { AppError } from "../errors";
 import { AppRepository, ChargedMessageResult, CreateClientInput, QueueSummary, UpdateClientAdminInput } from "./types";
 
-const generateId = (prefix: string) => `${prefix}-${Math.random().toString(36).substring(2, 11)}`;
+const generateId = (prefix: string) => `${prefix}-${randomUUID()}`;
 const cleanDocument = (documentId: string) => documentId.replace(/\D/g, "");
 const formatCurrency = (value: number) => `R$ ${value.toFixed(2).replace(".", ",")}`;
 // SHA-256 do payload pra detectar reutilização da Idempotency-Key com conteúdo diferente.

@@ -85,12 +85,12 @@ export function MessageComposer({
               placeholder="Buscar nesta conversa..."
               value={messageSearchQuery}
               onChange={(event) => setMessageSearchQuery(event.target.value)}
-              className="w-full pl-8 pr-3 py-1.5 bg-white border border-slate-205 rounded-lg text-[10px] focus:bg-white focus:outline-none focus:ring-1 focus:ring-slate-900"
+              className="w-full pl-8 pr-3 py-1.5 bg-white border border-slate-200 rounded-lg text-[10px] focus:bg-white focus:outline-none focus:ring-1 focus:ring-slate-900"
             />
           </div>
 
-          <div className="flex items-center gap-1 bg-white border border-slate-205 rounded-lg px-2 py-1 overflow-x-auto">
-            <span className="text-[10px] text-slate-450 font-semibold mr-1 shrink-0">Canal:</span>
+          <div className="flex items-center gap-1 bg-white border border-slate-200 rounded-lg px-2 py-1 overflow-x-auto">
+            <span className="text-[10px] text-slate-400 font-semibold mr-1 shrink-0">Canal:</span>
             <label className="inline-flex items-center gap-1 cursor-pointer">
               <input
                 type="radio"
@@ -100,7 +100,7 @@ export function MessageComposer({
                 onChange={() => setMessageType("whatsapp")}
                 className="accent-emerald-600 h-3 w-3"
               />
-              <span className="text-[10px] text-slate-650">WhatsApp</span>
+              <span className="text-[10px] text-slate-600">WhatsApp</span>
             </label>
             <span className="text-slate-300 mx-1">|</span>
             <label className="inline-flex items-center gap-1 cursor-pointer">
@@ -112,12 +112,12 @@ export function MessageComposer({
                 onChange={() => setMessageType("sms")}
                 className="accent-slate-900 h-3 w-3"
               />
-              <span className="text-[10px] text-slate-650">SMS</span>
+              <span className="text-[10px] text-slate-600">SMS</span>
             </label>
           </div>
 
-          <div className="flex items-center gap-1 bg-white border border-slate-205 rounded-lg px-2 py-1 overflow-x-auto">
-            <span className="text-[10px] text-slate-450 font-semibold mr-1 shrink-0">Prioridade:</span>
+          <div className="flex items-center gap-1 bg-white border border-slate-200 rounded-lg px-2 py-1 overflow-x-auto">
+            <span className="text-[10px] text-slate-400 font-semibold mr-1 shrink-0">Prioridade:</span>
             <label className="inline-flex items-center gap-1 cursor-pointer">
               <input
                 type="radio"
@@ -127,7 +127,7 @@ export function MessageComposer({
                 onChange={() => setPriority("normal")}
                 className="accent-slate-900 h-3 w-3"
               />
-              <span className="text-[10px] text-slate-650" title="Custo de R$ 0,25. Processamento padrão">Normal (R$ 0,25)</span>
+              <span className="text-[10px] text-slate-600" title="Custo de R$ 0,25. Processamento padrão">Normal (R$ 0,25)</span>
             </label>
             <span className="text-slate-300 mx-1">|</span>
             <label className="inline-flex items-center gap-1 cursor-pointer">

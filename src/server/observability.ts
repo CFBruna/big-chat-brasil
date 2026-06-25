@@ -76,7 +76,7 @@ export const createRequestLogger = (observability: ObservabilityRegistry) => {
         event: "http_request",
         requestId,
         method: req.method,
-        path: req.originalUrl,
+        path: req.path,
         status: res.statusCode,
         durationMs: Number(durationMs.toFixed(2)),
       }));

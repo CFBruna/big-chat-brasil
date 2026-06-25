@@ -192,6 +192,18 @@ describe("Big Chat Brasil API", () => {
     expect(messages.body.find((message: { id: string }) => message.id === response.body.id).messageType).toBe("sms");
   });
 
+  it("requires a valid message priority", async () => {
+    const token = await loginToken();
+
+    const response = await request(app)
+      .post("/api/messages")
+      .set(authHeader(token))
+      .send({ conversationId: "convo-1", content: "Prioridade inválida", priority: "alta", messageType: "whatsapp" })
+      .expect(400);
+
+    expect(response.body.error).toContain("Prioridade inválida");
+  });
+
   it("replays POST /messages safely with Idempotency-Key", async () => {
     const token = await loginToken();
     const idempotencyKey = "idem-test-1";

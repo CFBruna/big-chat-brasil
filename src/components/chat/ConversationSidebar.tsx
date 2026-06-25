@@ -257,7 +257,7 @@ export function ConversationSidebar({
               Ativa
             </span>
           </div>
-          <p className="text-[10px] text-slate-450 leading-relaxed leading-normal">
+          <p className="text-[10px] text-slate-400 leading-relaxed leading-normal">
             * Contatos com prioridade <span className="font-black text-rose-600">Urgente</span> ganham prioridade imediata na fila.
           </p>
         </div>

@@ -28,7 +28,7 @@ export function ConversationItem({ conversation, selected, onSelect }: Conversat
         {conversation.lastMessageContent}
       </div>
       <div className="flex justify-between items-center mt-2 pt-1 border-t border-dashed border-slate-500/10 text-[9px]">
-        <span className={selected ? "text-slate-300 font-mono" : "text-slate-450 font-mono"}>
+        <span className={selected ? "text-slate-300 font-mono" : "text-slate-400 font-mono"}>
           Atividade: {new Date(conversation.lastMessageTime).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
         </span>
         {conversation.unreadCount > 0 && (

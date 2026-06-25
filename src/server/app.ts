@@ -1,4 +1,5 @@
 import express from "express";
+import { randomUUID } from "crypto";
 import { Client, MessagePriority, MessageType } from "../types";
 import { AiSuggestionService } from "./ai";
 import { AuthenticatedRequest, canAccessClient, createAuthMiddleware, signClientToken } from "./auth";
@@ -9,7 +10,7 @@ import { createRequestLogger, ObservabilityRegistry } from "./observability";
 import { MessageQueueService } from "./queue/messageQueue";
 import { AppRepository, CreateClientInput, UpdateClientAdminInput } from "./repositories/types";
 
-const generateId = (prefix: string) => `${prefix}-${Math.random().toString(36).substring(2, 11)}`;
+const generateId = (prefix: string) => `${prefix}-${randomUUID()}`;
 const cleanDocument = (documentId: string) => documentId.replace(/\D/g, "");
 
 export interface CreateAppOptions {
@@ -32,15 +33,25 @@ const assertClientExists = (client: Client | null) => {
   return client;
 };
 
+const parseStrictAmount = (value: unknown, field: string) => {
+  const amount = typeof value === "number"
+    ? value
+    : typeof value === "string" && /^(?:\d+|\d+\.\d+)$/.test(value.trim())
+      ? Number(value.trim())
+      : NaN;
+  if (!Number.isFinite(amount)) throw new AppError(400, `${field} inválido.`);
+  return amount;
+};
+
 const parsePositiveAmount = (value: unknown) => {
-  const amount = typeof value === "number" ? value : parseFloat(String(value));
-  if (Number.isNaN(amount) || amount <= 0) throw new AppError(400, "Valor inválido");
+  const amount = parseStrictAmount(value, "Valor");
+  if (amount <= 0) throw new AppError(400, "Valor inválido");
   return amount;
 };
 
 const parseNonNegativeAmount = (value: unknown, field: string) => {
-  const amount = typeof value === "number" ? value : parseFloat(String(value));
-  if (Number.isNaN(amount) || amount < 0) throw new AppError(400, `${field} inválido.`);
+  const amount = parseStrictAmount(value, field);
+  if (amount < 0) throw new AppError(400, `${field} inválido.`);
   return amount;
 };
 
@@ -55,6 +66,11 @@ const getIdempotencyKey = (value: unknown) => {
 const parseMessageType = (value: unknown): MessageType => {
   if (value === "sms" || value === "whatsapp") return value;
   throw new AppError(400, "Tipo de mensagem inválido. Use sms ou whatsapp.");
+};
+
+const parseMessagePriority = (value: unknown): MessagePriority => {
+  if (value === "normal" || value === "urgent") return value;
+  throw new AppError(400, "Prioridade inválida. Use normal ou urgent.");
 };
 
 const validateCreateClient = (body: any): CreateClientInput => {
@@ -136,16 +152,6 @@ export const createApp = ({ repo, queue, events, config, ai, observability }: Cr
     if (isAdminRequest(req)) return next();
     return authenticateClient(req, res, next);
   };
-
-  app.use("/api", async (_req, res, next) => {
-    try {
-      await repo.init();
-      next();
-    } catch (error) {
-      console.error("[DB] Database initialization failed.", error);
-      res.status(503).json({ error: "Banco de dados indisponível" });
-    }
-  });
 
   app.get("/api/health", (_req, res) => {
     res.json({ status: "ok", uptimeSeconds: observability.uptimeSeconds() });
@@ -329,7 +335,7 @@ export const createApp = ({ repo, queue, events, config, ai, observability }: Cr
       }
       if (content.trim().length > 1000) throw new AppError(400, "Mensagem excede o limite de 1000 caracteres.");
 
-      const selectedPriority = (priority === "urgent" ? "urgent" : "normal") as MessagePriority;
+      const selectedPriority = parseMessagePriority(priority);
       const selectedMessageType = parseMessageType(messageType);
       const timestamp = new Date().toISOString();
       const result = await repo.createChargedMessage({

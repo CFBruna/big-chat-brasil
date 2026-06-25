@@ -57,7 +57,7 @@ export function NewConversationModal({
                 value={recipientName}
                 onChange={(event) => setRecipientName(event.target.value)}
                 required
-                className="w-full pl-9 pr-3 py-2 bg-slate-50 border border-slate-205 rounded-xl text-xs focus:bg-white focus:outline-none"
+                className="w-full pl-9 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:bg-white focus:outline-none"
               />
             </div>
           </div>
@@ -74,7 +74,7 @@ export function NewConversationModal({
                 value={recipientPhone}
                 onChange={(event) => setRecipientPhone(event.target.value)}
                 required
-                className="w-full pl-9 pr-3 py-2 bg-slate-50 border border-slate-205 rounded-xl text-xs focus:bg-white focus:outline-none"
+                className="w-full pl-9 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:bg-white focus:outline-none"
               />
             </div>
           </div>
