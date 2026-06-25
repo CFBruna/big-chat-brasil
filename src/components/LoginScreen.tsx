@@ -253,7 +253,7 @@ export default function LoginScreen({ onLoginSuccess }: LoginScreenProps) {
                     disabled={loading}
                   >
                     <div className="flex justify-between items-center w-full">
-                      <span className="font-semibold text-xs text-slate-800 group-hover:text-slate-955 truncate pr-2 shrink min-w-0" title={client.name}>
+                      <span className="font-semibold text-xs text-slate-800 group-hover:text-slate-900 truncate pr-2 shrink min-w-0" title={client.name}>
                         {truncateName(client.name)}
                       </span>
                       <span className={`px-1.5 py-0.5 rounded-md text-[10px] uppercase font-bold tracking-tight border shrink-0 whitespace-nowrap ${getBadgeClass(client)}`}>

@@ -1,5 +1,5 @@
-import { Client as PGClient, QueryResultRow } from "pg";
-import { createHash } from "crypto";
+import { Pool, PoolClient, QueryResultRow } from "pg";
+import { createHash, randomUUID } from "crypto";
 import { applyMessageCharge } from "../../domain/billing";
 import { getBillingPeriod } from "../../domain/billingCycle";
 import { Client, Conversation, FinancialTransaction, Message, MessagePriority, MessageStatus } from "../../types";
@@ -7,7 +7,9 @@ import { seedDefaultsIfEmpty, runMigrations } from "../db/migrations";
 import { AppError } from "../errors";
 import { AppRepository, ChargedMessageResult, CreateClientInput, QueueSummary, UpdateClientAdminInput } from "./types";
 
-const generateId = (prefix: string) => `${prefix}-${Math.random().toString(36).substring(2, 11)}`;
+type Queryable = Pick<Pool | PoolClient, "query">;
+
+const generateId = (prefix: string) => `${prefix}-${randomUUID()}`;
 const cleanDocument = (documentId: string) => documentId.replace(/\D/g, "");
 const formatCurrency = (value: number) => `R$ ${value.toFixed(2).replace(".", ",")}`;
 // SHA-256 do payload pra detectar reutilização da Idempotency-Key com conteúdo diferente.
@@ -67,11 +69,11 @@ const mapTransaction = (row: QueryResultRow): FinancialTransaction => ({
 });
 
 export class PostgresRepository implements AppRepository {
-  private readonly client: PGClient;
+  private readonly pool: Pool;
   private initPromise: Promise<void> | null = null;
 
   constructor(connectionString: string) {
-    this.client = new PGClient({ connectionString, connectionTimeoutMillis: 5000 });
+    this.pool = new Pool({ connectionString, connectionTimeoutMillis: 5000 });
   }
 
   async init() {
@@ -81,17 +83,21 @@ export class PostgresRepository implements AppRepository {
   }
 
   private async initialize() {
-    await this.client.connect();
-    await runMigrations(this.client);
-    await seedDefaultsIfEmpty(this.client);
+    const db = await this.pool.connect();
+    try {
+      await runMigrations(db);
+      await seedDefaultsIfEmpty(db);
+    } finally {
+      db.release();
+    }
   }
 
   async close() {
-    await this.client.end();
+    await this.pool.end();
   }
 
   async ping() {
-    await this.client.query("SELECT 1");
+    await this.pool.query("SELECT 1");
   }
 
   async resetToDefaults() {
@@ -99,7 +105,7 @@ export class PostgresRepository implements AppRepository {
   }
 
   async listClients() {
-    const result = await this.client.query("SELECT * FROM bcb_clients ORDER BY name ASC");
+    const result = await this.pool.query("SELECT * FROM bcb_clients ORDER BY name ASC");
     return result.rows.map(mapClient);
   }
 
@@ -108,18 +114,18 @@ export class PostgresRepository implements AppRepository {
   }
 
   async getClientById(id: string) {
-    const result = await this.client.query("SELECT * FROM bcb_clients WHERE id = $1", [id]);
+    const result = await this.pool.query("SELECT * FROM bcb_clients WHERE id = $1", [id]);
     return result.rows[0] ? mapClient(result.rows[0]) : null;
   }
 
   async getClientByDocumentId(documentId: string) {
-    const result = await this.client.query("SELECT * FROM bcb_clients WHERE document_id = $1", [cleanDocument(documentId)]);
+    const result = await this.pool.query("SELECT * FROM bcb_clients WHERE document_id = $1", [cleanDocument(documentId)]);
     return result.rows[0] ? mapClient(result.rows[0]) : null;
   }
 
   async createClient(input: CreateClientInput) {
     const id = generateId("client");
-    const result = await this.client.query(
+    const result = await this.pool.query(
       `INSERT INTO bcb_clients (id, name, document_id, document_type, balance, limit_amount, consumed, billing_period, plan_type, active)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
        RETURNING *`,
@@ -141,7 +147,7 @@ export class PostgresRepository implements AppRepository {
     });
 
     const client = mapClient(result.rows[0]!);
-    await this.client.query(
+    await this.pool.query(
       `INSERT INTO bcb_transactions (id, client_id, type, amount, description, timestamp, new_balance_or_usage)
        VALUES ($1, $2, $3, $4, $5, CURRENT_TIMESTAMP, $6)`,
       [
@@ -157,9 +163,10 @@ export class PostgresRepository implements AppRepository {
   }
 
   async updateClientAdmin(clientId: string, input: UpdateClientAdminInput, transactionId: string, timestamp: string) {
-    await this.client.query("BEGIN");
+    const db = await this.pool.connect();
     try {
-      const client = await this.requireClientForUpdate(clientId);
+      await db.query("BEGIN");
+      const client = await this.requireClientForUpdate(clientId, db);
       const before = { ...client };
 
       if (input.name !== undefined) client.name = input.name;
@@ -182,9 +189,9 @@ export class PostgresRepository implements AppRepository {
         client.billingPeriod = client.billingPeriod ?? getBillingPeriod(new Date(timestamp));
       }
 
-      await this.persistClientFinancials(client);
+      await this.persistClientFinancials(client, db);
       if (input.documentId !== undefined || input.documentType !== undefined) {
-        await this.client.query(
+        await db.query(
           "UPDATE bcb_clients SET document_id = $1, document_type = $2 WHERE id = $3",
           [client.documentId, client.documentType, client.id],
         );
@@ -203,20 +210,23 @@ export class PostgresRepository implements AppRepository {
           "Ajuste administrativo de plano/financeiro",
           timestamp,
           client.planType === "prepaid" ? client.balance ?? 0 : client.consumed ?? 0,
+          db,
         );
       }
 
-      await this.client.query("COMMIT");
+      await db.query("COMMIT");
       return client;
     } catch (error: any) {
-      await this.client.query("ROLLBACK");
+      await db.query("ROLLBACK");
       if (error?.code === "23505") throw new AppError(409, "Já existe cliente cadastrado com este documento.");
       throw error;
+    } finally {
+      db.release();
     }
   }
 
   async updateClientName(clientId: string, name: string) {
-    const result = await this.client.query("UPDATE bcb_clients SET name = $1 WHERE id = $2 RETURNING *", [name, clientId]);
+    const result = await this.pool.query("UPDATE bcb_clients SET name = $1 WHERE id = $2 RETURNING *", [name, clientId]);
     if (!result.rows[0]) throw new AppError(404, "Cliente não encontrado");
     return mapClient(result.rows[0]);
   }
@@ -237,17 +247,18 @@ export class PostgresRepository implements AppRepository {
   }
 
   async rechargeClient(clientId: string, amount: number, transactionId: string, timestamp: string) {
-    await this.client.query("BEGIN");
+    const db = await this.pool.connect();
     try {
-      const client = await this.requireClientForUpdate(clientId);
-      await this.normalizeLockedClientBillingPeriod(client, timestamp);
+      await db.query("BEGIN");
+      const client = await this.requireClientForUpdate(clientId, db);
+      await this.normalizeLockedClientBillingPeriod(client, timestamp, db);
       if (client.planType === "prepaid") {
         client.balance = (client.balance ?? 0) + amount;
       } else {
         client.limit = (client.limit ?? 0) + amount;
       }
-      await this.persistClientFinancials(client);
-      await this.client.query(
+      await this.persistClientFinancials(client, db);
+      await db.query(
         `INSERT INTO bcb_transactions (id, client_id, type, amount, description, timestamp, new_balance_or_usage)
          VALUES ($1, $2, 'credit', $3, $4, $5, $6)`,
         [
@@ -259,18 +270,21 @@ export class PostgresRepository implements AppRepository {
           client.planType === "prepaid" ? client.balance ?? 0 : client.consumed ?? 0,
         ],
       );
-      await this.client.query("COMMIT");
+      await db.query("COMMIT");
       return client;
     } catch (error) {
-      await this.client.query("ROLLBACK");
+      await db.query("ROLLBACK");
       throw error;
+    } finally {
+      db.release();
     }
   }
 
   async changeClientPlan(clientId: string, planType: Client["planType"], amountArg: number | undefined, transactionId: string, timestamp: string) {
-    await this.client.query("BEGIN");
+    const db = await this.pool.connect();
     try {
-      const client = await this.requireClientForUpdate(clientId);
+      await db.query("BEGIN");
+      const client = await this.requireClientForUpdate(clientId, db);
       if (client.planType === planType) throw new AppError(400, "Cliente já está configurado com este plano");
 
       if (planType === "prepaid") {
@@ -281,8 +295,8 @@ export class PostgresRepository implements AppRepository {
         client.limit = undefined;
         client.consumed = undefined;
         client.billingPeriod = undefined;
-        await this.persistClientFinancials(client);
-        await this.insertTransaction(transactionId, clientId, "plan_change", initialCredit, `Migração pós-pago -> pré-pago (compensação de consumo anterior: -${formatCurrency(consumed)})`, timestamp, client.balance);
+        await this.persistClientFinancials(client, db);
+        await this.insertTransaction(transactionId, clientId, "plan_change", initialCredit, `Migração pós-pago -> pré-pago (compensação de consumo anterior: -${formatCurrency(consumed)})`, timestamp, client.balance, db);
       } else {
         const currentBalance = client.balance ?? 0;
         client.planType = "postpaid";
@@ -290,25 +304,27 @@ export class PostgresRepository implements AppRepository {
         client.consumed = 0;
         client.billingPeriod = getBillingPeriod(new Date(timestamp));
         client.balance = undefined;
-        await this.persistClientFinancials(client);
-        await this.insertTransaction(transactionId, clientId, "plan_change", currentBalance, `Migração pré-pago -> pós-pago. Saldo revertido: ${formatCurrency(currentBalance)}`, timestamp, 0);
+        await this.persistClientFinancials(client, db);
+        await this.insertTransaction(transactionId, clientId, "plan_change", currentBalance, `Migração pré-pago -> pós-pago. Saldo revertido: ${formatCurrency(currentBalance)}`, timestamp, 0, db);
       }
 
-      await this.client.query("COMMIT");
+      await db.query("COMMIT");
       return client;
     } catch (error) {
-      await this.client.query("ROLLBACK");
+      await db.query("ROLLBACK");
       throw error;
+    } finally {
+      db.release();
     }
   }
 
   async listTransactions(clientId: string) {
-    const result = await this.client.query("SELECT * FROM bcb_transactions WHERE client_id = $1 ORDER BY timestamp DESC", [clientId]);
+    const result = await this.pool.query("SELECT * FROM bcb_transactions WHERE client_id = $1 ORDER BY timestamp DESC", [clientId]);
     return result.rows.map(mapTransaction);
   }
 
   async listConversations(clientId: string) {
-    const result = await this.client.query(
+    const result = await this.pool.query(
       `SELECT c.*,
               COALESCE(latest.content, c.last_message_content) AS computed_last_message_content,
               COALESCE(latest.timestamp, c.last_message_time) AS computed_last_message_time
@@ -332,12 +348,12 @@ export class PostgresRepository implements AppRepository {
   }
 
   async getConversationById(id: string) {
-    const result = await this.client.query("SELECT * FROM bcb_conversations WHERE id = $1", [id]);
+    const result = await this.pool.query("SELECT * FROM bcb_conversations WHERE id = $1", [id]);
     return result.rows[0] ? mapConversation(result.rows[0]) : null;
   }
 
   async createConversation(clientId: string, recipientName: string, recipientPhone: string) {
-    const result = await this.client.query(
+    const result = await this.pool.query(
       `INSERT INTO bcb_conversations (id, client_id, recipient_id, recipient_name, recipient_phone, last_message_content, last_message_time, unread_count)
        VALUES ($1, $2, $3, $4, $5, $6, $7, 0)
        RETURNING *`,
@@ -347,8 +363,8 @@ export class PostgresRepository implements AppRepository {
   }
 
   async listMessagesForConversation(conversationId: string) {
-    await this.client.query("UPDATE bcb_conversations SET unread_count = 0 WHERE id = $1", [conversationId]);
-    const result = await this.client.query("SELECT * FROM bcb_messages WHERE conversation_id = $1 ORDER BY timestamp ASC", [conversationId]);
+    await this.pool.query("UPDATE bcb_conversations SET unread_count = 0 WHERE id = $1", [conversationId]);
+    const result = await this.pool.query("SELECT * FROM bcb_messages WHERE conversation_id = $1 ORDER BY timestamp ASC", [conversationId]);
     return result.rows.map(mapMessage);
   }
 
@@ -363,7 +379,7 @@ export class PostgresRepository implements AppRepository {
       params.push(filters.status);
       conditions.push(`m.status = $${params.length}`);
     }
-    const result = await this.client.query(
+    const result = await this.pool.query(
       `SELECT m.*
        FROM bcb_messages m
        JOIN bcb_conversations c ON c.id = m.conversation_id
@@ -375,7 +391,7 @@ export class PostgresRepository implements AppRepository {
   }
 
   async getMessageById(id: string) {
-    const result = await this.client.query("SELECT * FROM bcb_messages WHERE id = $1", [id]);
+    const result = await this.pool.query("SELECT * FROM bcb_messages WHERE id = $1", [id]);
     return result.rows[0] ? mapMessage(result.rows[0]) : null;
   }
 
@@ -398,10 +414,11 @@ export class PostgresRepository implements AppRepository {
       messageType: input.messageType,
     });
 
-    await this.client.query("BEGIN");
+    const db = await this.pool.connect();
     try {
+      await db.query("BEGIN");
       if (input.idempotencyKey) {
-        const existing = await this.client.query(
+        const existing = await db.query(
           "SELECT * FROM bcb_idempotency_keys WHERE idempotency_key = $1 FOR UPDATE",
           [input.idempotencyKey],
         );
@@ -410,14 +427,14 @@ export class PostgresRepository implements AppRepository {
             throw new AppError(409, "Idempotency-Key reutilizada com payload diferente.");
           }
           const response = existing.rows[0].response_body as ChargedMessageResult["response"];
-          const messageResult = await this.client.query("SELECT * FROM bcb_messages WHERE id = $1", [response.id]);
+          const messageResult = await db.query("SELECT * FROM bcb_messages WHERE id = $1", [response.id]);
           const message = messageResult.rows[0] ? mapMessage(messageResult.rows[0]) : null;
           const conversationResult = message
-            ? await this.client.query("SELECT * FROM bcb_conversations WHERE id = $1", [message.conversationId])
-            : await this.client.query("SELECT * FROM bcb_conversations WHERE id = $1", [input.conversationId]);
-          const conversation = conversationResult.rows[0] ? mapConversation(conversationResult.rows[0]) : await this.requireConversation(input.conversationId);
-          const client = await this.requireClient(input.clientId);
-          await this.client.query("COMMIT");
+            ? await db.query("SELECT * FROM bcb_conversations WHERE id = $1", [message.conversationId])
+            : await db.query("SELECT * FROM bcb_conversations WHERE id = $1", [input.conversationId]);
+          const conversation = conversationResult.rows[0] ? mapConversation(conversationResult.rows[0]) : await this.requireConversation(input.conversationId, db);
+          const client = await this.requireClient(input.clientId, db);
+          await db.query("COMMIT");
           return {
             client,
             conversation,
@@ -451,18 +468,18 @@ export class PostgresRepository implements AppRepository {
 
       // Trava o cliente antes da conversa, sempre nessa ordem pra não arriscar deadlock
       // se dois requests tentarem travar os dois na ordem inversa ao mesmo tempo.
-      const client = await this.requireClientForUpdate(input.clientId);
+      const client = await this.requireClientForUpdate(input.clientId, db);
       // Primeira movimentação financeira do mês novo: zera o consumo e registra
       // a virada dentro da mesma transação que vai processar o débito.
       // Assim reset e cobrança são atômicos, ou os dois acontecem, ou nenhum.
-      await this.normalizeLockedClientBillingPeriod(client, input.timestamp);
-      const conversation = await this.requireConversationForUpdate(input.conversationId);
+      await this.normalizeLockedClientBillingPeriod(client, input.timestamp, db);
+      const conversation = await this.requireConversationForUpdate(input.conversationId, db);
       if (conversation.clientId !== client.id) throw new AppError(403, "Conversa pertence a outra empresa.");
 
       const charge = applyMessageCharge(client, input.priority, input.transactionId, input.timestamp);
       if ("status" in charge) throw new AppError(charge.status, charge.error, charge.details);
 
-      await this.persistClientFinancials(client);
+      await this.persistClientFinancials(client, db);
       await this.insertTransaction(
         charge.transaction.id,
         charge.transaction.clientId,
@@ -471,16 +488,17 @@ export class PostgresRepository implements AppRepository {
         charge.transaction.description,
         charge.transaction.timestamp,
         charge.transaction.newBalanceOrUsage,
+        db,
       );
 
-      const messageResult = await this.client.query(
+      const messageResult = await db.query(
         `INSERT INTO bcb_messages (id, conversation_id, content, sender_id, sender_type, timestamp, priority, message_type, status, cost)
          VALUES ($1, $2, $3, $4, 'client', $5, $6, $7, 'queued', $8)
          RETURNING *`,
         [input.messageId, input.conversationId, input.content, client.id, input.timestamp, input.priority, input.messageType, charge.cost],
       );
 
-      const conversationResult = await this.client.query(
+      const conversationResult = await db.query(
         `UPDATE bcb_conversations
          SET last_message_content = $1, last_message_time = $2
          WHERE id = $3
@@ -491,7 +509,7 @@ export class PostgresRepository implements AppRepository {
       // Grava no outbox dentro da mesma transação da mensagem.
       // Se o Redis cair depois do COMMIT, a mensagem não some:
       // o startup reenfileira tudo que ainda estiver como 'pending'.
-      await this.client.query(
+      await db.query(
         `INSERT INTO bcb_queue_outbox (id, message_id, status)
          VALUES ($1, $2, 'pending')`,
         [`outbox-${input.messageId}`, input.messageId],
@@ -508,14 +526,14 @@ export class PostgresRepository implements AppRepository {
       };
 
       if (input.idempotencyKey) {
-        await this.client.query(
+        await db.query(
           `INSERT INTO bcb_idempotency_keys (idempotency_key, client_id, request_hash, response_body)
            VALUES ($1, $2, $3, $4)`,
           [input.idempotencyKey, input.clientId, requestHash, response],
         );
       }
 
-      await this.client.query("COMMIT");
+      await db.query("COMMIT");
       return {
         client,
         conversation: mapConversation(conversationResult.rows[0]!),
@@ -527,13 +545,15 @@ export class PostgresRepository implements AppRepository {
         replayed: false,
       };
     } catch (error) {
-      await this.client.query("ROLLBACK");
+      await db.query("ROLLBACK");
       throw error;
+    } finally {
+      db.release();
     }
   }
 
   async listPendingOutbox(limit = 100) {
-    const result = await this.client.query(
+    const result = await this.pool.query(
       `SELECT m.*
        FROM bcb_queue_outbox o
        JOIN bcb_messages m ON m.id = o.message_id
@@ -546,7 +566,7 @@ export class PostgresRepository implements AppRepository {
   }
 
   async markOutboxEnqueued(messageId: string) {
-    await this.client.query(
+    await this.pool.query(
       `UPDATE bcb_queue_outbox
        SET status = 'enqueued', attempts = attempts + 1, last_error = NULL, updated_at = CURRENT_TIMESTAMP
        WHERE message_id = $1`,
@@ -555,7 +575,7 @@ export class PostgresRepository implements AppRepository {
   }
 
   async markOutboxFailed(messageId: string, error: string) {
-    await this.client.query(
+    await this.pool.query(
       `UPDATE bcb_queue_outbox
        SET status = 'failed', attempts = attempts + 1, last_error = $2, updated_at = CURRENT_TIMESTAMP
        WHERE message_id = $1`,
@@ -564,18 +584,18 @@ export class PostgresRepository implements AppRepository {
   }
 
   async updateMessageStatus(messageId: string, status: MessageStatus) {
-    const result = await this.client.query("UPDATE bcb_messages SET status = $1 WHERE id = $2 RETURNING *", [status, messageId]);
+    const result = await this.pool.query("UPDATE bcb_messages SET status = $1 WHERE id = $2 RETURNING *", [status, messageId]);
     if (!result.rows[0]) throw new AppError(404, "Mensagem não encontrada");
     return mapMessage(result.rows[0]);
   }
 
   async listMessagesByStatus(statuses: MessageStatus[]) {
-    const result = await this.client.query("SELECT * FROM bcb_messages WHERE status = ANY($1) ORDER BY timestamp ASC", [statuses]);
+    const result = await this.pool.query("SELECT * FROM bcb_messages WHERE status = ANY($1) ORDER BY timestamp ASC", [statuses]);
     return result.rows.map(mapMessage);
   }
 
   async getQueueSummary(): Promise<QueueSummary> {
-    const result = await this.client.query(`
+    const result = await this.pool.query(`
       SELECT
         COUNT(*) FILTER (WHERE status = 'queued') AS queued,
         COUNT(*) FILTER (WHERE status = 'processing') AS processing,
@@ -592,47 +612,50 @@ export class PostgresRepository implements AppRepository {
     };
   }
 
-  private async requireClient(clientId: string) {
-    const result = await this.client.query("SELECT * FROM bcb_clients WHERE id = $1", [clientId]);
+  private async requireClient(clientId: string, db: Queryable = this.pool) {
+    const result = await db.query("SELECT * FROM bcb_clients WHERE id = $1", [clientId]);
     if (!result.rows[0]) throw new AppError(404, "Cliente não encontrado");
     return mapClient(result.rows[0]);
   }
 
-  private async requireClientForUpdate(clientId: string) {
+  private async requireClientForUpdate(clientId: string, db: Queryable = this.pool) {
     // FOR UPDATE trava a linha no banco até fechar a transação.
     // Sem isso, dois requests chegando ao mesmo tempo leem o mesmo saldo
     // e os dois conseguem debitar, o clássico double-spend.
-    const result = await this.client.query("SELECT * FROM bcb_clients WHERE id = $1 FOR UPDATE", [clientId]);
+    const result = await db.query("SELECT * FROM bcb_clients WHERE id = $1 FOR UPDATE", [clientId]);
     if (!result.rows[0]) throw new AppError(404, "Cliente não encontrado");
     return mapClient(result.rows[0]);
   }
 
-  private async requireConversationForUpdate(conversationId: string) {
-    const result = await this.client.query("SELECT * FROM bcb_conversations WHERE id = $1 FOR UPDATE", [conversationId]);
+  private async requireConversationForUpdate(conversationId: string, db: Queryable = this.pool) {
+    const result = await db.query("SELECT * FROM bcb_conversations WHERE id = $1 FOR UPDATE", [conversationId]);
     if (!result.rows[0]) throw new AppError(404, "Conversa não encontrada");
     return mapConversation(result.rows[0]);
   }
 
-  private async requireConversation(conversationId: string) {
-    const result = await this.client.query("SELECT * FROM bcb_conversations WHERE id = $1", [conversationId]);
+  private async requireConversation(conversationId: string, db: Queryable = this.pool) {
+    const result = await db.query("SELECT * FROM bcb_conversations WHERE id = $1", [conversationId]);
     if (!result.rows[0]) throw new AppError(404, "Conversa não encontrada");
     return mapConversation(result.rows[0]);
   }
 
   private async normalizeBillingPeriod(clientId: string, timestamp: string) {
-    await this.client.query("BEGIN");
+    const db = await this.pool.connect();
     try {
-      const client = await this.requireClientForUpdate(clientId);
-      await this.normalizeLockedClientBillingPeriod(client, timestamp);
-      await this.client.query("COMMIT");
+      await db.query("BEGIN");
+      const client = await this.requireClientForUpdate(clientId, db);
+      await this.normalizeLockedClientBillingPeriod(client, timestamp, db);
+      await db.query("COMMIT");
       return client;
     } catch (error) {
-      await this.client.query("ROLLBACK");
+      await db.query("ROLLBACK");
       throw error;
+    } finally {
+      db.release();
     }
   }
 
-  private async normalizeLockedClientBillingPeriod(client: Client, timestamp: string) {
+  private async normalizeLockedClientBillingPeriod(client: Client, timestamp: string, db: Queryable = this.pool) {
     if (client.planType !== "postpaid") return;
 
     const currentPeriod = getBillingPeriod(new Date(timestamp));
@@ -646,7 +669,7 @@ export class PostgresRepository implements AppRepository {
     const previousConsumed = client.consumed ?? 0;
     client.consumed = 0;
     client.billingPeriod = currentPeriod;
-    await this.persistClientFinancials(client);
+    await this.persistClientFinancials(client, db);
     await this.insertTransaction(
       generateId("tx"),
       client.id,
@@ -655,11 +678,12 @@ export class PostgresRepository implements AppRepository {
       `Fechamento automático do ciclo ${previousPeriod}. Consumo anterior: ${formatCurrency(previousConsumed)}.`,
       timestamp,
       0,
+      db,
     );
   }
 
-  private async persistClientFinancials(client: Client) {
-    await this.client.query(
+  private async persistClientFinancials(client: Client, db: Queryable = this.pool) {
+    await db.query(
       `UPDATE bcb_clients
        SET name = $2, balance = $3, limit_amount = $4, consumed = $5, billing_period = $6, plan_type = $7, active = $8
        WHERE id = $1`,
@@ -675,8 +699,9 @@ export class PostgresRepository implements AppRepository {
     description: string,
     timestamp: string,
     newBalanceOrUsage: number,
+    db: Queryable = this.pool,
   ) {
-    await this.client.query(
+    await db.query(
       `INSERT INTO bcb_transactions (id, client_id, type, amount, description, timestamp, new_balance_or_usage)
        VALUES ($1, $2, $3, $4, $5, $6, $7)`,
       [id, clientId, type, amount, description, timestamp, newBalanceOrUsage],

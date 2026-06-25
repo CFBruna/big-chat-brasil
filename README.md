@@ -14,6 +14,7 @@ Aplicação fullstack para centralizar conversas entre empresas e clientes finai
 - Reset automático do consumo pós-pago na virada do mês, com registro no ledger financeiro.
 - Extrato financeiro com recargas, débitos e mudanças de plano.
 - PostgreSQL como fonte de verdade, com migrations e carga inicial de demonstração.
+- Pool de conexões PostgreSQL para suportar requisições simultâneas sem compartilhar uma única conexão global.
 - Transação atômica no envio de mensagens: débito/consumo, extrato, mensagem, conversa, outbox e resposta idempotente.
 - Fila BullMQ/Redis com dispatch assíncrono, 3 tentativas, backoff exponencial e anti-starvation no domínio.
 - Reconciliação no startup para mensagens pendentes ou em processamento.
@@ -88,6 +89,8 @@ O `server.ts` é o bootstrap da aplicação: carrega variáveis, cria repository
 
 **Transação atômica com `SELECT ... FOR UPDATE`:** o envio de mensagem executa em uma única transação PostgreSQL — verifica e bloqueia o cliente, debita, grava extrato, grava mensagem, atualiza conversa e grava outbox. O `FOR UPDATE` garante que dois requests simultâneos para o mesmo cliente não consigam debitar o mesmo saldo. Validado por teste de integração com dois repositórios/apps paralelos.
 
+**Pool de conexões PostgreSQL:** o repositório PostgreSQL usa `pg.Pool`, não um `Client` único compartilhado. Operações simples usam o pool diretamente; operações transacionais obtêm uma conexão dedicada com `pool.connect()`, executam `BEGIN/COMMIT/ROLLBACK` na mesma conexão e liberam com `release()` em `finally`. Isso evita gargalo de conexão única e preserva o escopo correto das transações.
+
 **Outbox pattern:** a transação grava uma linha em `bcb_queue_outbox` antes de publicar no Redis. Se o Redis estiver indisponível após o commit, a mensagem não se perde — a reconciliação no startup reenfileira os registros pendentes.
 
 **Idempotência com hash de payload:** `POST /api/messages` aceita `Idempotency-Key`; o sistema grava um hash SHA-256 do payload junto com a chave. Replay com mesma chave e mesmo payload retorna a resposta original sem novo débito. Replay com chave igual e payload diferente retorna 409.
@@ -118,10 +121,34 @@ Acesse:
 http://localhost:3000
 ```
 
+URLs úteis no ambiente local:
+
+```txt
+Frontend/API:        http://localhost:3000
+Swagger UI:          http://localhost:3000/api/docs
+Contrato OpenAPI:    http://localhost:3000/openapi.yaml
+Health check:        http://localhost:3000/api/health
+Readiness check:     http://localhost:3000/api/ready
+Métricas Prometheus: http://localhost:3000/api/metrics
+```
+
+O Swagger UI usa o contrato mantido em `openapi.yaml`, servido pela aplicação em `/openapi.yaml`.
+
 Se a porta `3000` já estiver em uso:
 
 ```bash
 HOST_PORT=3001 docker compose up --build
+```
+
+Nesse caso, use a mesma porta escolhida para acessar as rotas:
+
+```txt
+Frontend/API:        http://localhost:3001
+Swagger UI:          http://localhost:3001/api/docs
+Contrato OpenAPI:    http://localhost:3001/openapi.yaml
+Health check:        http://localhost:3001/api/health
+Readiness check:     http://localhost:3001/api/ready
+Métricas Prometheus: http://localhost:3001/api/metrics
 ```
 
 O Compose sobe:
@@ -256,6 +283,8 @@ Os testes cobrem:
 - status, priorização da fila e anti-starvation;
 - leitura e atualização administrativa de clientes;
 - componentes React de login, financeiro e chat.
+- validação de prioridade inválida no envio de mensagens;
+- parsing estrito de valores monetários nas rotas administrativas.
 
 Execute:
 
@@ -270,11 +299,29 @@ docker compose up -d db
 DATABASE_URL="postgresql://bcb_user:bcb_secure_password@localhost:5432/bcb_db" npm run test:integration
 ```
 
+## Revisão Final de Hardening
+
+Antes da entrega, foi feita uma rodada final de revisão técnica para reduzir riscos que poderiam prejudicar a avaliação do desafio:
+
+- IDs novos gerados com `crypto.randomUUID()` em vez de `Math.random()`.
+- `priority` inválida em `POST /api/messages` retorna `400`, sem fallback silencioso para prioridade normal.
+- Valores monetários passaram a usar parsing estrito, evitando aceitar entradas parcialmente numéricas como `10abc`.
+- Logs HTTP registram `req.path` em vez da URL completa, evitando gravar tokens enviados por query string no SSE.
+- Inicialização do repository saiu do middleware por request e ficou restrita ao bootstrap/test setup.
+- Classes Tailwind inválidas foram removidas e dependência não utilizada foi retirada do projeto.
+- PostgreSQL passou a usar `pg.Pool`, com conexão dedicada para cada transação.
+
 ## Limitações Conhecidas
 
 - O envio de SMS/WhatsApp é simulado; o worker atualiza status internamente.
-- A autenticação é suficiente para o escopo do projeto, mas uma aplicação produtiva integraria gestão real de usuários, rotação de secrets e políticas de sessão.
-- O endpoint admin usa token administrativo simples; em produção, seria substituído por autorização com papéis e auditoria.
-- Os testes de API usam repository em memória para velocidade; o teste de integração atual cobre PostgreSQL/concurrency, e uma esteira completa ainda adicionaria Redis/BullMQ em container.
+- As listagens ainda não têm paginação. O próximo passo seria paginação cursor-based em conversas, mensagens e transações.
+- O `EventSource` recebe token por query string por limitação da API nativa do navegador. Os logs já evitam registrar a query string; em produção, eu trocaria por cookie `HttpOnly` ou ticket efêmero de curta duração.
+- A autenticação é suficiente para o escopo do projeto, mas uma aplicação produtiva integraria gestão real de usuários, rotação de secrets, políticas de sessão e rate limiting por IP/cliente.
+- O endpoint admin usa token administrativo simples; em produção, seria substituído por autorização com papéis, auditoria e segregação de permissões.
+- O backend ainda concentra as rotas em `app.ts`. A próxima evolução seria extrair routers e services por domínio, mantendo `src/domain` como núcleo de regras puras.
+- O frontend ainda concentra bastante estado no `ChatDashboard`. A próxima evolução seria extrair hooks como `useConversations`, `useMessages`, `useSSE` e `useFeedback`.
+- Os testes de API usam repository em memória para velocidade; o teste de integração atual cobre PostgreSQL/concurrency, e uma esteira completa ainda adicionaria Redis/BullMQ em container e testes E2E.
 - As métricas atuais são mantidas em memória por processo; em produção, seriam exportadas para Prometheus/Grafana com dashboards e alertas.
 - A reconciliação do outbox ocorre no startup. Um ambiente produtivo adicionaria um dispatcher periódico ou processo dedicado para reduzir o tempo de recuperação quando o Redis volta após uma indisponibilidade.
+- A tabela de idempotência ainda não possui política automática de expiração. Em produção, adicionaria limpeza por job ou TTL lógico para chaves antigas.
+- O worker atual preserva a regra anti-starvation no domínio, mas uma escala horizontal maior pediria coordenação via Redis/PostgreSQL, por exemplo com seleção usando locks e `SKIP LOCKED`.

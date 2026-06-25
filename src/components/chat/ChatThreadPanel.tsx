@@ -124,7 +124,7 @@ export function ChatThreadPanel({
           </div>
           <button
             onClick={onOpenFinance}
-            className="text-xs bg-rose-600 hover:bg-slate-905 text-white font-bold px-2.5 sm:px-3 py-1 rounded-lg shrink-0 flex items-center gap-1"
+            className="text-xs bg-rose-600 hover:bg-slate-900 text-white font-bold px-2.5 sm:px-3 py-1 rounded-lg shrink-0 flex items-center gap-1"
           >
             <span className="hidden sm:inline">Recarregar</span>
             <span className="sm:hidden">Saldo</span>
@@ -148,7 +148,7 @@ export function ChatThreadPanel({
       <div ref={messagesContainerRef} className="flex-1 overflow-y-auto p-3 sm:p-4 space-y-4 overscroll-contain">
         {loadingMessages ? (
           <div className="flex flex-col items-center justify-center h-full text-slate-400">
-            <Loader2 className="h-8 w-8 animate-spin text-slate-350 mb-2" />
+            <Loader2 className="h-8 w-8 animate-spin text-slate-300 mb-2" />
             <span className="text-xs">Sincronizando histórico...</span>
           </div>
         ) : filteredMessages.length === 0 ? (
@@ -186,7 +186,7 @@ export function ChatThreadPanel({
               </button>
               <button
                 onClick={onDismissSuggestion}
-                className="px-2.5 py-1.5 text-slate-400 hover:text-slate-650 rounded-lg text-[10px] font-medium"
+                className="px-2.5 py-1.5 text-slate-400 hover:text-slate-600 rounded-lg text-[10px] font-medium"
               >
                 Descartar rascunho
               </button>

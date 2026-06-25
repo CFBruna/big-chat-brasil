@@ -1,12 +1,12 @@
 import { applyMessageCharge } from "../../domain/billing";
 import { getBillingPeriod } from "../../domain/billingCycle";
 import { Client, Conversation, FinancialTransaction, Message, MessageStatus } from "../../types";
-import { createHash } from "crypto";
+import { createHash, randomUUID } from "crypto";
 import { cloneDefaultState } from "../data/defaults";
 import { AppError } from "../errors";
 import { AppRepository, ChargedMessageResult, CreateClientInput, QueueSummary, UpdateClientAdminInput } from "./types";
 
-const generateId = (prefix: string) => `${prefix}-${Math.random().toString(36).substring(2, 11)}`;
+const generateId = (prefix: string) => `${prefix}-${randomUUID()}`;
 const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value));
 const cleanDocument = (documentId: string) => documentId.replace(/\D/g, "");
 const hashRequest = (input: unknown) => createHash("sha256").update(JSON.stringify(input)).digest("hex");

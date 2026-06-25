@@ -69,7 +69,7 @@ export default function ChatDashboard({
     if (typeof crypto !== "undefined" && "randomUUID" in crypto) {
       return crypto.randomUUID();
     }
-    return `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    return `${Date.now()}-${pendingIdempotencyKeysRef.current.size}`;
   };
 
   useEffect(() => {
@@ -448,7 +448,7 @@ export default function ChatDashboard({
   const getStatusIcon = (status: Message["status"]) => {
     switch (status) {
       case "queued":
-        return <Clock className="h-3.5 w-3.5 text-slate-450 animate-pulse" />;
+        return <Clock className="h-3.5 w-3.5 text-slate-400 animate-pulse" />;
       case "processing":
         return <Loader2 className="h-3.5 w-3.5 text-indigo-500 animate-spin" />;
       case "sent":

@@ -192,6 +192,18 @@ describe("Big Chat Brasil API", () => {
     expect(messages.body.find((message: { id: string }) => message.id === response.body.id).messageType).toBe("sms");
   });
 
+  it("requires a valid message priority", async () => {
+    const token = await loginToken();
+
+    const response = await request(app)
+      .post("/api/messages")
+      .set(authHeader(token))
+      .send({ conversationId: "convo-1", content: "Prioridade inválida", priority: "alta", messageType: "whatsapp" })
+      .expect(400);
+
+    expect(response.body.error).toContain("Prioridade inválida");
+  });
+
   it("replays POST /messages safely with Idempotency-Key", async () => {
     const token = await loginToken();
     const idempotencyKey = "idem-test-1";
@@ -344,6 +356,18 @@ describe("Big Chat Brasil API", () => {
     const metrics = await request(app).get("/api/metrics").expect(200);
     expect(metrics.text).toContain("bcb_http_requests_total");
     expect(metrics.text).toContain("bcb_queue_queued_messages");
+  });
+
+  it("exposes OpenAPI contract and Swagger UI", async () => {
+    const contract = await request(app).get("/openapi.yaml").expect(200);
+    expect(contract.text).toContain("title: Big Chat Brasil API");
+
+    const docs = await request(app).get("/api/docs/").expect(200);
+    expect(docs.text).toContain("Big Chat Brasil API");
+    expect(docs.text).toContain("swagger-ui-bundle.js");
+
+    const docsConfig = await request(app).get("/api/docs/swagger-ui-init.js").expect(200);
+    expect(docsConfig.text).toContain("/openapi.yaml");
   });
 
   it("exposes queue status and processes urgent before normal", async () => {

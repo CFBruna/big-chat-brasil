@@ -359,7 +359,7 @@ export default function FinancePanel({ client, token, onClientUpdate }: FinanceP
         <div className="flex-1 min-h-0 overflow-y-auto max-h-[58svh] lg:max-h-[440px] pr-1 sm:pr-2 space-y-3">
           {transactions.length === 0 ? (
             <div className="flex flex-col items-center justify-center p-8 text-slate-400 border border-dashed border-slate-200 rounded-xl">
-              <Landmark className="h-8 w-8 text-slate-350 stroke-[1.5] mb-2" />
+              <Landmark className="h-8 w-8 text-slate-300 stroke-[1.5] mb-2" />
               <p className="text-xs">Nenhuma transação financeira registrada para este cliente.</p>
             </div>
           ) : (
