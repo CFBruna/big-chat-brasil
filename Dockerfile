@@ -24,6 +24,7 @@ RUN npm ci --omit=dev
 
 # Copy build outcomes and necessary configs
 COPY --from=builder /app/dist ./dist
+COPY --from=builder /app/openapi.yaml ./openapi.yaml
 COPY --from=builder /app/.env* ./
 
 # Port configured for ingress reverse proxies
